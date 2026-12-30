@@ -75,7 +75,15 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
   get totalVotes(): number { return this.candidates.reduce((total, candidate) => total + candidate.voteCount, 0); }
 
   get canManageCandidates(): boolean {
-    return this.selectedElection?.status === 'scheduled' && this.selectedElection.voteCount === 0;
+    return this.canEditElection(this.selectedElection);
+  }
+
+  canEditElection(election?: CipaAdminElection | null): boolean {
+    return election?.status === 'scheduled' && election.voteCount === 0;
+  }
+
+  get electionLocked(): boolean {
+    return this.editingElectionId !== null && !this.canEditElection(this.elections.find(e => e.id === this.editingElectionId));
   }
 
   get canDeleteElection(): boolean {
@@ -120,7 +128,7 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
   }
 
   editElection(election?: CipaAdminElection): void {
-    if (this.deletingElectionId !== null) return;
+    if (this.deletingElectionId !== null || (election && !this.canEditElection(election))) return;
     this.dialogTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.editingElectionId = election?.id ?? null;
     this.electionInput = election ? { title: election.title, startsAt: cipaDateInput(election.startsAtUtc), endsAt: cipaDateInput(election.endsAtUtc) }
@@ -134,7 +142,7 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
   }
 
   saveElection(form: NgForm): void {
-    if (this.savingElection) return;
+    if (this.savingElection || this.electionLocked) return;
     const data = { ...this.electionInput, title: this.electionInput.title.trim() };
     if (form.invalid || !data.title || !data.startsAt || !data.endsAt) {
       form.control.markAllAsTouched();
@@ -157,7 +165,10 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
         this.service.refreshAvailability();
         this.toastr.success('Votação salva com sucesso!');
       },
-      error: (error: HttpErrorResponse) => this.electionError = cipaErrorMessage(error, 'Não foi possível salvar a votação. Tente novamente.')
+      error: (error: HttpErrorResponse) => {
+        this.electionError = cipaErrorMessage(error, 'Não foi possível salvar a votação. Tente novamente.');
+        if (error.error?.code === 'election_started') this.loadElections();
+      }
     });
   }
 
@@ -197,7 +208,7 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
   }
 
   edit(candidate?: CipaAdminCandidate): void {
-    if (!this.selectedElection || this.saving || this.deletingId !== null || (!candidate && !this.canManageCandidates)) return;
+    if (!this.selectedElection || !this.canManageCandidates || this.saving || this.deletingId !== null) return;
     this.dialogTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.revokePreview();
     this.editingId = candidate?.id ?? null;
@@ -238,10 +249,7 @@ export class CipaAdminComponent implements OnInit, OnDestroy {
 
   save(form: NgForm): void {
     if (this.saving || !this.selectedElection) return;
-    if (this.editingId === null && !this.canManageCandidates) {
-      this.formError = 'Não é possível adicionar candidatos após o início da votação.';
-      return;
-    }
+    if (!this.canManageCandidates) return;
     if (form.invalid || !this.name.trim() || !this.position.trim() || (this.editingId === null && !this.photo)) {
       form.control.markAllAsTouched();
       this.formError = 'Preencha o nome, o cargo e selecione a foto do candidato.';

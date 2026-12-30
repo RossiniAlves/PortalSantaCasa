@@ -1,0 +1,85 @@
+<section class="results" aria-labelledby="results-title">
+  <nav class="result-nav" aria-label="Navegação da votação">
+    <a class="back-link" routerLink="/admin/cipa"><i class="fas fa-arrow-left" aria-hidden="true"></i> Todas as votações</a>
+    @if (results; as data) {
+      <a class="history-link" [routerLink]="['/admin/cipa', data.election.id, 'historico']">
+        <i class="fas fa-clipboard-list" aria-hidden="true"></i> Histórico de votação
+      </a>
+    }
+  </nav>
+
+  @if (errorMessage) {
+    <div class="board state" role="alert">
+      <i class="fas fa-circle-exclamation" aria-hidden="true"></i>
+      <h1 id="results-title">{{ errorMessage }}</h1>
+      <button class="btn btn-secondary" type="button" (click)="refresh.next()">Tentar novamente</button>
+    </div>
+  } @else if (results; as data) {
+    @let election = data.election;
+    @let closed = election.status === 'closed';
+    <div class="board">
+      <header class="summary">
+        <div class="heading">
+          <div class="title-line">
+            <h1 id="results-title">{{ closed ? 'Resultado final' : 'Apuração parcial' }}</h1>
+            <span class="result-status" [class.closed]="closed">
+              <i class="fas" [class.fa-check]="closed" [class.fa-clock]="!closed" aria-hidden="true"></i>
+              {{ closed ? 'Encerrada' : 'Aberta' }}
+            </span>
+          </div>
+          <h2>{{ election.title }}</h2>
+          <p><i class="far fa-calendar-alt" aria-hidden="true"></i> {{ formatDate(election.startsAtUtc) }} até {{ formatDate(election.endsAtUtc) }} · Horário de Brasília</p>
+        </div>
+        <dl class="metrics">
+          <div><dt><i class="fas fa-check-to-slot" aria-hidden="true"></i> Votos registrados</dt><dd>{{ election.voteCount }}</dd></div>
+          <div><dt><i class="fas fa-users" aria-hidden="true"></i> Candidatos</dt><dd>{{ election.candidateCount }}</dd></div>
+        </dl>
+      </header>
+      <div class="list-heading">
+        <div>
+          <h2>Classificação por votos</h2>
+          @if (election.voteCount === 0) {
+            <p>{{ closed ? 'A votação terminou sem votos registrados.' : 'Nenhum voto registrado até agora.' }}</p>
+          } @else if (ranking.length > 1 && ranking[0].voteCount === ranking[1].voteCount) {
+            <p class="tie"><i class="fas fa-equals" aria-hidden="true"></i> Empate na primeira posição</p>
+          } @else {
+            <p>Percentual sobre o total de votos</p>
+          }
+        </div>
+        @if (!closed) {
+          <div class="live">
+            <span>Atualização automática a cada 15 s</span>
+            <button class="btn btn-secondary" type="button" [disabled]="loading" (click)="refresh.next()">
+              <i class="fas fa-sync-alt" [class.fa-spin]="loading" aria-hidden="true"></i> Atualizar
+            </button>
+          </div>
+        }
+      </div>
+      <ol aria-label="Votos por candidato">
+        @for (candidate of ranking; track candidate.id) {
+          <li [class.top-result]="closed && candidate.rank === 1">
+            <div class="rank">
+              @if (closed && candidate.rank === 1) { <i class="fas fa-trophy" aria-hidden="true"></i> }
+              {{ candidate.rank ? candidate.rank + 'º' : '—' }}
+            </div>
+            <div class="portrait">
+              @if (candidate.photoUrl && !brokenPhotos.has(candidate.id)) {
+                <img [src]="service.photoUrl(candidate.photoUrl)" alt="" (error)="brokenPhotos.add(candidate.id)">
+              } @else { <i class="fas fa-user" aria-hidden="true"></i> }
+            </div>
+            <div class="identity"><h3>{{ candidate.name }}</h3><p>{{ candidate.position }}</p></div>
+            <div class="distribution">
+              <div class="track" aria-hidden="true"><div [style.width.%]="candidate.percentage"></div></div>
+              <strong>{{ percentageFormat.format(candidate.percentage) }}%</strong>
+            </div>
+            <div class="count"><strong>{{ candidate.voteCount }}</strong> {{ candidate.voteCount === 1 ? 'voto' : 'votos' }}</div>
+          </li>
+        } @empty {
+          <li class="no-candidates">Esta votação não tem candidatos cadastrados.</li>
+        }
+      </ol>
+    </div>
+  } @else {
+    <div class="board state" role="status"><i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Carregando apuração...</div>
+  }
+</section>

@@ -28,10 +28,12 @@ import { TacticalReportsComponent } from './pages/tactical-reports/tactical-repo
 import { BenefitsAdminComponent } from './pages/benefits/benefits-admin.component';
 import { CipaAdminComponent } from './pages/cipa/cipa-admin.component';
 import { CipaVoterHistoryComponent } from './pages/cipa/cipa-voter-history.component';
+import { CipaResultsComponent } from './pages/cipa/cipa-results.component';
 
 const routes: Routes = [
   { path: 'benefits', component: BenefitsAdminComponent, canActivate: [RoleGuard], data: { title: 'Gerenciar Benefícios', roles: ['admin'] } },
   { path: 'cipa/:electionId/historico', component: CipaVoterHistoryComponent, canActivate: [RoleGuard], data: { title: 'Histórico de votação', roles: ['admin'] } },
+  { path: 'cipa/:electionId/apuracao', component: CipaResultsComponent, canActivate: [RoleGuard], data: { title: 'Apuração CIPA', roles: ['admin'] } },
   { path: 'cipa', component: CipaAdminComponent, canActivate: [RoleGuard], data: { title: 'Gerenciar Votações CIPA', roles: ['admin'] } },
   { path: 'sipat/:electionId/historico', redirectTo: 'cipa/:electionId/historico', pathMatch: 'full' },
   { path: 'sipat', redirectTo: 'cipa', pathMatch: 'full' },

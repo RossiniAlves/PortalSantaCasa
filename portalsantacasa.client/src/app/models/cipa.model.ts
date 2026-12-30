@@ -27,6 +27,12 @@ export interface CipaAdminElection extends CipaElection {
   voteCount: number;
 }
 
+export interface CipaResults {
+  election: CipaAdminElection;
+  candidates: CipaAdminCandidate[];
+  serverTime: string;
+}
+
 export interface CipaElectionInput {
   title: string;
   startsAt: string;

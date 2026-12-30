@@ -284,8 +284,73 @@ public class CipaVotingTests
         Assert.Single(await db.CipaCandidates.ToListAsync());
         Assert.Empty(await db.CipaVoters.ToListAsync());
 
-        var updated = await service.UpdateAsync(1, 1, new CipaCandidateInputDto { Name = "Nome corrigido", Position = "Cargo" }, default);
-        Assert.Equal("Nome corrigido", updated!.Name);
+        Assert.Equal("candidate_list_locked", (await Assert.ThrowsAsync<CipaVotingException>(() => service.UpdateAsync(1, 1, input, default))).Code);
+        Assert.Equal("candidate_list_locked", (await Assert.ThrowsAsync<CipaVotingException>(() => service.UpdateAsync(1, 1,
+            new CipaCandidateInputDto { Name = "Outro nome", Position = "Outro cargo" }, default))).Code);
+        Assert.Equal(0, photo.Position);
+        var unchanged = await db.CipaCandidates.AsNoTracking().SingleAsync();
+        Assert.Equal("Candidato 1", unchanged.Name);
+        Assert.Equal("Cargo", unchanged.Position);
+        Assert.Equal(Candidate(1).PhotoUrl, unchanged.PhotoUrl);
+        Assert.Equal("election_started", (await Assert.ThrowsAsync<CipaVotingException>(() => service.SaveElectionAsync(1,
+            Period("2026-12-22T10:00", "2026-12-22T16:00"), default))).Code);
+        Assert.Equal(start.AddHours(1).UtcDateTime, (await db.CipaElections.AsNoTracking().SingleAsync()).EndsAtUtc);
+    }
+
+    [Fact]
+    public async Task CandidateEditRollsBackIfVotingStartsBeforeTheTransactionCommits()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new PortalSantaCasaDbContext(new DbContextOptionsBuilder<PortalSantaCasaDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var start = new DateTimeOffset(2026, 12, 22, 13, 0, 0, TimeSpan.Zero);
+        var clock = new AdjustableClock(start.AddSeconds(-1));
+        db.CipaElections.Add(Election(1, start, start.AddHours(1)));
+        db.CipaCandidates.Add(Candidate(1));
+        await db.SaveChangesAsync();
+        db.SavedChanges += (_, _) => clock.Current = start;
+        var service = new CipaVotingService(db, new EmployeeDirectory(), clock);
+
+        var input = new CipaCandidateInputDto { Name = "Outro nome", Position = "Outro cargo" };
+        var error = await Assert.ThrowsAsync<CipaVotingException>(() => service.UpdateAsync(1, 1, input, default));
+
+        Assert.Equal("candidate_list_locked", error.Code);
+        Assert.Equal("Candidato 1", (await db.CipaCandidates.AsNoTracking().SingleAsync()).Name);
+        Assert.Empty(db.ChangeTracker.Entries<CipaCandidate>());
+    }
+
+    [Fact]
+    public async Task ResultsAreScopedOrderedAndFinalOnlyFromTheEndOfTheElection()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var db = new PortalSantaCasaDbContext(new DbContextOptionsBuilder<PortalSantaCasaDbContext>().UseSqlite(connection).Options);
+        await db.Database.EnsureCreatedAsync();
+        var start = new DateTimeOffset(2026, 12, 22, 13, 0, 0, TimeSpan.Zero);
+        var clock = new AdjustableClock(start.AddMinutes(-1));
+        db.CipaElections.AddRange(Election(1, start, start.AddHours(1)), Election(2, start.AddHours(1), start.AddHours(2)));
+        db.CipaCandidates.AddRange(Candidate(1), Candidate(2), Candidate(3, 2));
+        await db.SaveChangesAsync();
+        var service = new CipaVotingService(db, new EmployeeDirectory(), clock);
+        Assert.Null(await service.GetResultsAsync(999, default));
+        Assert.Equal("election_scheduled", (await Assert.ThrowsAsync<CipaVotingException>(() => service.GetResultsAsync(1, default))).Code);
+        clock.Current = start;
+        var empty = await service.GetResultsAsync(1, default);
+        Assert.Equal("open", empty!.Election.Status);
+        Assert.Equal(0, empty.Election.VoteCount);
+        await service.VoteAsync(new CipaVoteDto { ElectionId = 1, CandidateId = 2, Chapa = "12" }, default);
+        var partial = await service.GetResultsAsync(1, default);
+        Assert.Equal(new[] { 2, 1 }, partial!.Candidates.Select(c => c.Id));
+        Assert.Equal(new[] { 1, 0 }, partial.Candidates.Select(c => c.VoteCount));
+        Assert.Equal(1, partial.Election.VoteCount);
+        Assert.Equal("candidate_list_locked", (await Assert.ThrowsAsync<CipaVotingException>(() =>
+            service.UpdateAsync(1, 2, new CipaCandidateInputDto { Name = "Candidato 1", Position = "Cargo" }, default))).Code);
+        clock.Current = start.AddHours(1);
+        var final = await service.GetResultsAsync(1, default);
+        Assert.Equal("closed", final!.Election.Status);
+        Assert.Equal(partial.Candidates, final.Candidates);
+        Assert.Equal(0, (await service.GetResultsAsync(2, default))!.Election.VoteCount);
     }
 
     [Fact]
@@ -349,7 +414,8 @@ public class CipaVotingTests
         await connection.OpenAsync();
         await using var db = new PortalSantaCasaDbContext(new DbContextOptionsBuilder<PortalSantaCasaDbContext>().UseSqlite(connection).Options);
         await db.Database.EnsureCreatedAsync();
-        var service = new CipaVotingService(db, new EmployeeDirectory());
+        var clock = new AdjustableClock(new DateTimeOffset(2026, 12, 22, 12, 0, 0, TimeSpan.Zero));
+        var service = new CipaVotingService(db, new EmployeeDirectory(), clock);
         var first = await service.SaveElectionAsync(null, Period("2026-12-22T10:00", "2026-12-22T11:00"), default);
         Assert.NotNull(first);
         Assert.Equal(new DateTime(2026, 12, 22, 13, 0, 0, DateTimeKind.Utc), first.StartsAtUtc);

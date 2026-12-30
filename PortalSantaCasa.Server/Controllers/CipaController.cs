@@ -86,6 +86,18 @@ public class CipaController(CipaVotingService service) : ControllerBase
         await service.DeleteElectionAsync(electionId, cancellationToken) ? NoContent() : NotFound(new { error = "Votação não encontrada." });
 
     [Authorize(Roles = "admin,Admin")]
+    [HttpGet("admin/elections/{electionId:int}/results")]
+    public async Task<IActionResult> GetResults(int electionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var results = await service.GetResultsAsync(electionId, cancellationToken);
+            return results is null ? NotFound(new { error = "Votação não encontrada." }) : Ok(results);
+        }
+        catch (CipaVotingException ex) { return VotingError(ex); }
+    }
+
+    [Authorize(Roles = "admin,Admin")]
     [HttpGet("admin/elections/{electionId:int}/voters")]
     public async Task<IActionResult> GetVoterHistory(int electionId, CancellationToken cancellationToken)
     {

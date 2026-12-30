@@ -84,7 +84,7 @@ describe('CipaAdminComponent candidate list', () => {
     expect(component.elections).toEqual([other]);
   });
 
-  it.each(['open', 'closed'] as const)('disables add and remove with zero votes when the election is %s', async status => {
+  it.each(['open', 'closed'] as const)('locks election and candidate edits even with zero votes when the election is %s', async status => {
     const component = fixture.componentInstance;
     expect(component.canManageCandidates).toBe(true);
     component.selectedElection = { ...election, status };
@@ -92,13 +92,36 @@ describe('CipaAdminComponent candidate list', () => {
     const buttons = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>);
     expect(buttons.find(button => button.textContent?.includes('Novo candidato'))?.disabled).toBe(true);
     expect(buttons.find(button => button.getAttribute('aria-label') === 'Excluir Candidato')?.disabled).toBe(true);
-    expect(buttons.find(button => button.getAttribute('aria-label') === 'Editar Candidato')?.disabled).toBe(false);
+    expect(buttons.find(button => button.getAttribute('aria-label') === 'Editar Candidato')?.disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('a[href="/admin/cipa/1/apuracao"]').textContent).toContain(status === 'open' ? 'Acompanhar apuração' : 'Ver resultado final');
     component.edit();
     expect(component.showForm).toBe(false);
     await component.remove(candidate);
     expect(deleteCandidate).not.toHaveBeenCalled();
     component.edit(candidate);
+    expect(component.showForm).toBe(false);
+    component.editElection(component.selectedElection);
+    expect(component.showElectionForm).toBe(false);
+  });
+
+  it('blocks both edit forms if the scheduled start is reached while editing', () => {
+    const component = fixture.componentInstance;
+    component.edit(candidate);
     expect(component.showForm).toBe(true);
+    availability.next({ election, serverTime: election.startsAtUtc, nextChangeAt: election.endsAtUtc });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('button[type="submit"]').disabled).toBe(true);
+    component.save({ invalid: false } as NgForm);
+    expect(saveCandidate).not.toHaveBeenCalled();
+    component.cancel();
+    component.backToElections();
+    component.editElection(election);
+    expect(component.showElectionForm).toBe(true);
+    availability.next({ election, serverTime: election.startsAtUtc, nextChangeAt: election.endsAtUtc });
+    fixture.detectChanges();
+    expect(component.electionLocked).toBe(true);
+    component.saveElection({ invalid: false } as NgForm);
+    expect(fixture.nativeElement.querySelector('button[type="submit"]').disabled).toBe(true);
   });
 
   it('blocks an unfinished new candidate form as soon as the election opens', () => {
