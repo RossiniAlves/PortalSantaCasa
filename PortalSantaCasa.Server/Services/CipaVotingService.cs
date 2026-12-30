@@ -60,10 +60,9 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
             await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
             var election = electionId is int id ? await context.CipaElections.FindAsync([id], cancellationToken) : new CipaElection();
             if (election is null) return null;
-            var now = Now;
-            if (electionId is not null && startsAt > now && (election.StartsAtUtc <= now ||
-                await context.CipaVoters.AnyAsync(v => v.ElectionId == electionId, cancellationToken)))
-                throw new CipaVotingException("election_started", "Uma votação que já iniciou não pode ter o início adiado para uma data futura.");
+            var originalStart = election.StartsAtUtc;
+            if (electionId is not null && (originalStart <= Now || await HasVotesAsync(election.Id, cancellationToken)))
+                throw ElectionStarted();
             if (await HasOverlapAsync(electionId, startsAt, endsAt, cancellationToken)) throw OverlappingElection();
 
             election.Title = title;
@@ -73,6 +72,12 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
             await context.SaveChangesAsync(cancellationToken);
             var candidateCount = await context.CipaCandidates.CountAsync(c => c.ElectionId == election.Id, cancellationToken);
             var voteCount = await context.CipaVoters.CountAsync(v => v.ElectionId == election.Id, cancellationToken);
+            // Check the original schedule again if the election started during the edit.
+            if (electionId is not null && originalStart <= Now)
+            {
+                context.Entry(election).State = EntityState.Detached;
+                throw ElectionStarted();
+            }
             await transaction.CommitAsync(cancellationToken);
             return ToAdminElectionDto(election, Now, candidateCount, voteCount);
         }
@@ -113,6 +118,26 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
         await context.CipaCandidates.AsNoTracking().Where(c => c.ElectionId == electionId).OrderBy(c => c.Name).ThenBy(c => c.Id)
             .Select(c => new CipaAdminCandidateDto(c.Id, c.Name, c.Position, c.PhotoUrl, c.VoteCount))
             .ToListAsync(cancellationToken);
+
+    public async Task<CipaResultsDto?> GetResultsAsync(int electionId, CancellationToken cancellationToken)
+    {
+        var now = Now;
+        // Read the election and aggregate counts in one snapshot, without participant identifiers.
+        var result = await context.CipaElections.AsNoTracking().Where(e => e.Id == electionId)
+            .Select(e => new
+            {
+                Election = e,
+                Candidates = context.CipaCandidates.Where(c => c.ElectionId == e.Id)
+                    .OrderByDescending(c => c.VoteCount).ThenBy(c => c.Name).ThenBy(c => c.Id)
+                    .Select(c => new CipaAdminCandidateDto(c.Id, c.Name, c.Position, c.PhotoUrl, c.VoteCount)).ToList()
+            }).SingleOrDefaultAsync(cancellationToken);
+        if (result is null) return null;
+        if (result.Election.StartsAtUtc > now)
+            throw new CipaVotingException("election_scheduled", "A apuração estará disponível quando a votação começar.");
+
+        var election = ToAdminElectionDto(result.Election, now, result.Candidates.Count, result.Candidates.Sum(c => c.VoteCount));
+        return new CipaResultsDto(election, result.Candidates, now);
+    }
 
     public async Task<CipaVoterHistoryDto?> GetVoterHistoryAsync(int electionId, CancellationToken cancellationToken)
     {
@@ -223,25 +248,32 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
     public async Task<CipaAdminCandidateDto?> UpdateAsync(int electionId, int id, CipaCandidateInputDto dto, CancellationToken cancellationToken)
     {
         ValidateCandidate(dto);
+        await RequireCandidateListEditableAsync(electionId, cancellationToken);
         var candidate = await context.CipaCandidates.SingleOrDefaultAsync(c => c.Id == id && c.ElectionId == electionId, cancellationToken);
         if (candidate is null) return null;
 
         var previousPhoto = candidate.PhotoUrl;
         var newPhoto = dto.Photo is not null ? await SavePhotoAsync(dto.Photo, cancellationToken) : previousPhoto;
-        candidate.Name = dto.Name.Trim();
-        candidate.Position = dto.Position.Trim();
-        candidate.PhotoUrl = newPhoto;
         try
         {
+            await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            await RequireCandidateListEditableAsync(electionId, cancellationToken);
+            candidate.Name = dto.Name.Trim();
+            candidate.Position = dto.Position.Trim();
+            candidate.PhotoUrl = newPhoto;
             await context.SaveChangesAsync(cancellationToken);
+            await RequireCandidateListEditableAsync(electionId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
+            context.Entry(candidate).State = EntityState.Detached;
             if (newPhoto != previousPhoto) DeletePhoto(newPhoto);
             throw new CipaVotingException("candidate_changed", "O candidato foi alterado. Atualize a lista e tente novamente.");
         }
         catch
         {
+            context.Entry(candidate).State = EntityState.Detached;
             if (newPhoto != previousPhoto) DeletePhoto(newPhoto);
             throw;
         }
@@ -303,6 +335,11 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
 
     private static CipaAdminCandidateDto ToAdminDto(CipaCandidate c) => new(c.Id, c.Name, c.Position, c.PhotoUrl, c.VoteCount);
     private static CipaVotingException AlreadyVoted() => new("already_voted", "Este colaborador já votou nesta votação.");
+    private static CipaVotingException ElectionStarted() => new("election_started", "Após o início da votação, o nome e o período ficam bloqueados para edição.");
+
+    private async Task<bool> HasVotesAsync(int electionId, CancellationToken cancellationToken) =>
+        await context.CipaVoters.AnyAsync(v => v.ElectionId == electionId, cancellationToken) ||
+        await context.CipaCandidates.AnyAsync(c => c.ElectionId == electionId && c.VoteCount > 0, cancellationToken);
 
     private async Task RequireCandidateListEditableAsync(int electionId, CancellationToken cancellationToken)
     {
@@ -310,8 +347,8 @@ public class CipaVotingService(PortalSantaCasaDbContext context, IEmployeeDirect
             .Select(e => (DateTime?)e.StartsAtUtc).SingleOrDefaultAsync(cancellationToken);
         if (startsAt is null)
             throw new CipaVotingException("election_not_found", "Votação não encontrada.");
-        if (startsAt <= Now || await context.CipaVoters.AnyAsync(v => v.ElectionId == electionId, cancellationToken))
-            throw new CipaVotingException("candidate_list_locked", "Não é possível adicionar ou excluir candidatos após o início da votação.");
+        if (await HasVotesAsync(electionId, cancellationToken) || startsAt <= Now)
+            throw new CipaVotingException("candidate_list_locked", "Após o início da votação, o cadastro, a edição e a exclusão de candidatos ficam bloqueados.");
     }
 
     private async Task RequireOpenAsync(int electionId, CancellationToken cancellationToken)

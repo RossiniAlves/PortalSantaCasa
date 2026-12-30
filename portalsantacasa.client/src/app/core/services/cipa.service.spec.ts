@@ -65,4 +65,11 @@ describe('CipaService', () => {
     expect(request.request.method).toBe('DELETE');
     request.flush(null, { status: 204, statusText: 'No Content' });
   });
+
+  it('requests vote totals from the administrative results endpoint', () => {
+    service.getResults(7).subscribe();
+    const request = http.expectOne(`${base}/admin/elections/7/results`);
+    expect(request.request.method).toBe('GET');
+    request.flush({ election: { id: 7, status: 'closed' }, candidates: [], serverTime: '2026-12-22T13:00:00Z' });
+  });
 });

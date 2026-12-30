@@ -7,6 +7,7 @@ public record CipaAdminCandidateDto(int Id, string Name, string Position, string
 public record CipaEmployeeDto(string Chapa, string Name);
 public record CipaElectionDto(int Id, string Title, DateTime StartsAtUtc, DateTime EndsAtUtc);
 public record CipaAdminElectionDto(int Id, string Title, DateTime StartsAtUtc, DateTime EndsAtUtc, string Status, int CandidateCount, int VoteCount);
+public record CipaResultsDto(CipaAdminElectionDto Election, IReadOnlyList<CipaAdminCandidateDto> Candidates, DateTime ServerTime);
 public record CipaAvailabilityDto(CipaElectionDto? Election, DateTime ServerTime, DateTime? NextChangeAt);
 public record CipaVoterHistoryEntryDto(string Chapa, string? Name, string? Sector);
 public record CipaVoterHistoryDto(CipaElectionDto Election, IReadOnlyList<CipaVoterHistoryEntryDto> Voters, bool DirectoryUnavailable);

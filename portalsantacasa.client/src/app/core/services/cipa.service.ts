@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { catchError, concat, expand, map, merge, Observable, of, shareReplay, Subject, switchMap, timeout, timer } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { CipaAdminCandidate, CipaAdminElection, CipaAvailability, CipaCandidate, CipaElectionInput, CipaEmployee, CipaVoterHistory } from '../../models/cipa.model';
+import { CipaAdminCandidate, CipaAdminElection, CipaAvailability, CipaCandidate, CipaElectionInput, CipaEmployee, CipaResults, CipaVoterHistory } from '../../models/cipa.model';
 
 @Injectable({ providedIn: 'root' })
 export class CipaService {
@@ -65,6 +65,10 @@ export class CipaService {
 
   getVoterHistory(electionId: number): Observable<CipaVoterHistory> {
     return this.http.get<CipaVoterHistory>(`${this.apiUrl}/admin/elections/${electionId}/voters`);
+  }
+
+  getResults(electionId: number): Observable<CipaResults> {
+    return this.http.get<CipaResults>(`${this.apiUrl}/admin/elections/${electionId}/results`).pipe(timeout(10000));
   }
 
   save(electionId: number, candidate: FormData, id: number | null): Observable<CipaAdminCandidate> {

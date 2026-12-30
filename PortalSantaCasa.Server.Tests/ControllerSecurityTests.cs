@@ -18,10 +18,12 @@ namespace PortalSantaCasa.Server.Tests;
 
 public class ControllerSecurityTests
 {
-    [Fact]
-    public void CipaVoterHistoryRequiresAnAdministrator()
+    [Theory]
+    [InlineData(nameof(CipaController.GetVoterHistory))]
+    [InlineData(nameof(CipaController.GetResults))]
+    public void CipaParticipationAndResultsRequireAnAdministrator(string method)
     {
-        var action = typeof(CipaController).GetMethod(nameof(CipaController.GetVoterHistory))!;
+        var action = typeof(CipaController).GetMethod(method)!;
         Assert.Equal("admin,Admin", action.GetCustomAttribute<AuthorizeAttribute>()?.Roles);
         Assert.False(action.IsDefined(typeof(AllowAnonymousAttribute)));
     }
